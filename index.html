@@ -15,15 +15,8 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header class="top"><b>GYM</b><button id="bwtop" class="bwtop" data-action="tab" data-tab="obiective" hidden></button><button id="clock" class="clocktop" data-action="clock" hidden></button><button id="update" class="chip on" data-action="reload" hidden>Versiune nouă — reîncarcă</button></header>
+<header class="top"><b>GYM</b><button id="bwtop" class="bwtop" data-action="tab" data-tab="obiective" hidden></button><div id="timer" class="restchip" hidden><button class="rc-main" data-action="timerAdd" aria-label="+30 secunde"><span id="timer-time">0:00</span><small>+30</small></button><button class="rc-x" data-action="timerStop" aria-label="Oprește pauza">✕</button></div><button id="clock" class="clocktop" data-action="clock" hidden></button><button id="update" class="chip on" data-action="reload" hidden>Versiune nouă — reîncarcă</button></header>
 <main id="view"></main>
-<div id="timer" hidden>
-  <div id="timer-bar"></div>
-  <div class="timer-in">
-    <div><div id="timer-time">0:00</div><div id="timer-label" class="small"></div></div>
-    <div class="row"><button class="btn" data-action="timerAdd">+30s</button><button class="btn ghost" data-action="timerStop">Stop</button></div>
-  </div>
-</div>
 <div id="toast" hidden></div>
 <nav id="tabs">
   <button data-action="tab" data-tab="azi"><span>🏋️</span>Azi</button>

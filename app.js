@@ -2,7 +2,7 @@
 /* GYM app – jurnal de antrenament offline (PWA)
    Datele stau pe telefon (localStorage) si se copiaza in Google Sheets la sincronizare. */
 
-const APP_VERSION = '1.9.0';
+const APP_VERSION = '1.10.0';
 const LS_KEY = 'gymapp.v1';
 
 /* ---------------- Faze si scheme ---------------- */
@@ -411,8 +411,8 @@ if (typeof document !== 'undefined') {
     el.hidden = false;
     el.classList.toggle('over', left <= 0);
     $('#timer-time').textContent = (left < 0 ? '+' : '') + mmss(left);
-    $('#timer-label').textContent = left > 0 ? `Pauză · ${timer.label}` : 'Gata pauza — următoarea serie!';
-    $('#timer-bar').style.width = Math.max(0, Math.min(100, 100 * left / timer.total)) + '%';
+    el.title = left > 0 ? `Pauză · ${timer.label}` : 'Gata pauza — următoarea serie!';
+    el.style.setProperty('--p', Math.max(0, Math.min(100, 100 * left / timer.total)) + '%');
     if (left <= 0 && !timer.fired) { timer.fired = true; beep(); if (navigator.vibrate) navigator.vibrate([300, 120, 300]); }
     if (left < -300) stopTimer();
   }
