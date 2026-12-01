@@ -11,6 +11,7 @@
  *     Apasa Deploy si copiaza "Web app URL" in aplicatie (Setari -> Sincronizare).
  *
  * Greutate din Scurtaturi pe iPhone: GET ...exec?token=COD&action=bw&kg=72,5&date=yyyy-MM-dd (sau POST JSON cu aceleasi campuri)
+ *   manual: fara ora -> inlocuieste ziua; automat: &time=HH:mm (sau &auto=1) -> doar 04:00-12:00, prima din zi
  *   -> foaia App_Greutate_Health; aplicatia o preia la sincronizare.
  *
  * Aplicatia scrie foile: App_Serii, App_Cardio, App_Greutate, App_Sedinte (rescrise la fiecare sincronizare)
@@ -74,19 +75,41 @@ function checkToken_(t) {
 }
 
 const HEALTH_SHEET = 'App_Greutate_Health';
+const TZ = 'Europe/Paris';
+const HEAD = ['Data', 'Greutate (kg)', 'Ora', 'Sursa', 'Primit la'];
+// Automat (time=HH:mm, auto=1 sau date cu ora "2026-12-02T07:15"): doar intre 04:00 si 12:00 si doar prima din zi.
+// Manual (fara ora): se accepta oricand si inlocuieste valoarea zilei.
 function addWeight_(ss, p) {
   const kg = parseFloat(String(p.kg).replace(',', '.'));
   if (!(kg > 30 && kg < 250)) throw new Error('Greutate invalida: ' + p.kg);
-  let date = String(p.date || '').slice(0, 10);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) date = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  const now = new Date();
+  const raw = String(p.date || '');
+  let date = raw.slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) date = Utilities.formatDate(now, TZ, 'yyyy-MM-dd');
+  let time = p.time ? String(p.time).slice(0, 5) : (/T\d{2}:\d{2}/.test(raw) ? raw.slice(11, 16) : '');
+  const auto = !!(time || p.auto);
+  if (auto && !time) time = Utilities.formatDate(now, TZ, 'HH:mm');
+  if (auto && !(time >= '04:00' && time < '12:00')) return { ok: true, ignored: 'in afara intervalului 04:00-12:00', date: date, time: time };
   const sh = sheet_(ss, HEALTH_SHEET);
-  if (sh.getLastRow() === 0) { sh.appendRow(['Data', 'Greutate (kg)', 'Primit la']); sh.setFrozenRows(1); sh.getRange('A:A').setNumberFormat('@'); }
+  migrateHealth_(sh);
   const n = sh.getLastRow() - 1;
-  const dates = n > 0 ? sh.getRange(2, 1, n, 1).getDisplayValues().map(r => r[0]) : [];
-  const i = dates.indexOf(date);
-  const row = [date, Math.round(kg * 10) / 10, new Date()];
-  if (i >= 0) sh.getRange(i + 2, 1, 1, 3).setValues([row]); else sh.appendRow(row);
-  return { ok: true, date: date, kg: row[1] };
+  const rows = n > 0 ? sh.getRange(2, 1, n, 4).getDisplayValues() : [];
+  const i = rows.findIndex(r => r[0] === date);
+  if (auto && i >= 0 && rows[i][3] === 'automat') return { ok: true, ignored: 'exista deja prima cantarire din ' + date, date: date };
+  const row = [date, Math.round(kg * 10) / 10, time, auto ? 'automat' : 'manual', now];
+  if (i >= 0) sh.getRange(i + 2, 1, 1, 5).setValues([row]); else sh.appendRow(row);
+  return { ok: true, date: date, kg: row[1], time: time, source: row[3] };
+}
+function migrateHealth_(sh) {
+  if (sh.getLastRow() === 0) { sh.appendRow(HEAD); sh.setFrozenRows(1); sh.getRange('A:A').setNumberFormat('@'); sh.getRange('C:C').setNumberFormat('@'); return; }
+  const head = sh.getRange(1, 1, 1, sh.getLastColumn()).getDisplayValues()[0];
+  if (head[2] === 'Ora') return;
+  const n = sh.getLastRow() - 1;
+  const old = n > 0 ? sh.getRange(2, 1, n, 3).getValues() : [];
+  sh.clearContents();
+  sh.getRange('A:A').setNumberFormat('@'); sh.getRange('C:C').setNumberFormat('@');
+  sh.appendRow(HEAD);
+  old.forEach(r => sh.appendRow([r[0], r[1], '', 'manual', r[2]]));
 }
 function readWeights_() {
   const sh = book_().getSheetByName(HEALTH_SHEET);
