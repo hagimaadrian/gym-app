@@ -10,6 +10,9 @@
  *       Execute as: Me   |   Who has access: Anyone
  *     Apasa Deploy si copiaza "Web app URL" in aplicatie (Setari -> Sincronizare).
  *
+ * Greutate din Apple Health (Scurtaturi pe iPhone): POST cu {token, action:'bw', kg, date:'yyyy-MM-dd'}
+ *   -> foaia App_Greutate_Health; aplicatia o preia la sincronizare.
+ *
  * Aplicatia scrie foile: App_Serii, App_Cardio, App_Greutate, App_Sedinte (rescrise la fiecare sincronizare)
  * si App_Backup (copia completa, folosita la "Restaureaza din Sheets"). Celelalte foi nu sunt atinse.
  */
@@ -34,6 +37,7 @@ function doPost(e) {
     const p = JSON.parse(e.postData.contents);
     checkToken_(p.token);
     const ss = book_();
+    if (p.action === 'bw') return json_(addWeight_(ss, p));
     const tables = p.tables || {};
     Object.keys(tables).forEach(name => {
       if (!/^App_/.test(name)) return; // scrie doar in foile aplicatiei
@@ -51,6 +55,7 @@ function doPost(e) {
 function doGet(e) {
   try {
     checkToken_(e.parameter.token);
+    if (e.parameter.action === 'bw') return json_({ ok: true, weights: readWeights_() });
     if (e.parameter.action === 'restore') return json_({ ok: true, data: readBackup_() });
     return json_({ ok: true, msg: 'GYM sync activ' });
   } catch (err) {
@@ -62,6 +67,29 @@ function checkToken_(t) {
   const tok = PropertiesService.getScriptProperties().getProperty(TOKEN_KEY);
   if (!tok) throw new Error('Tokenul nu e setat: ruleaza functia setup() in Apps Script');
   if (t !== tok) throw new Error('Cod secret gresit');
+}
+
+const HEALTH_SHEET = 'App_Greutate_Health';
+function addWeight_(ss, p) {
+  const kg = parseFloat(String(p.kg).replace(',', '.'));
+  if (!(kg > 30 && kg < 250)) throw new Error('Greutate invalida: ' + p.kg);
+  let date = String(p.date || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) date = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  const sh = sheet_(ss, HEALTH_SHEET);
+  if (sh.getLastRow() === 0) { sh.appendRow(['Data', 'Greutate (kg)', 'Primit la']); sh.setFrozenRows(1); sh.getRange('A:A').setNumberFormat('@'); }
+  const n = sh.getLastRow() - 1;
+  const dates = n > 0 ? sh.getRange(2, 1, n, 1).getDisplayValues().map(r => r[0]) : [];
+  const i = dates.indexOf(date);
+  const row = [date, Math.round(kg * 10) / 10, new Date()];
+  if (i >= 0) sh.getRange(i + 2, 1, 1, 3).setValues([row]); else sh.appendRow(row);
+  return { ok: true, date: date, kg: row[1] };
+}
+function readWeights_() {
+  const sh = book_().getSheetByName(HEALTH_SHEET);
+  if (!sh || sh.getLastRow() < 2) return [];
+  return sh.getRange(2, 1, sh.getLastRow() - 1, 2).getDisplayValues()
+    .map(r => ({ date: r[0], kg: parseFloat(String(r[1]).replace(',', '.')) }))
+    .filter(x => /^\d{4}-\d{2}-\d{2}$/.test(x.date) && x.kg > 0);
 }
 
 function sheet_(ss, name) { return ss.getSheetByName(name) || ss.insertSheet(name); }

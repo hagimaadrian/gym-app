@@ -2,7 +2,7 @@
 /* GYM app – jurnal de antrenament offline (PWA)
    Datele stau pe telefon (localStorage) si se copiaza in Google Sheets la sincronizare. */
 
-const APP_VERSION = '1.6.0';
+const APP_VERSION = '1.7.0';
 const LS_KEY = 'gymapp.v1';
 
 /* ---------------- Faze si scheme ---------------- */
@@ -742,7 +742,7 @@ if (typeof document !== 'undefined') {
     const bw = [...S.bodyweight].sort((a, b) => a.date.localeCompare(b.date));
     h += `<div class="card"><h3>Greutate corporală</h3><div class="row"><input id="bw-date" type="date" value="${todayStr()}"><input id="bw-kg" inputmode="decimal" placeholder="kg"><button class="btn" data-action="addBw">Salvează</button></div>
       ${lineChart(bw.map(b => ({ date: b.date, y: b.kg })), { color: '#f59e0b', h: 120 })}
-      ${bw.length ? `<div class="muted small">Ultima: ${fmtKg(bw[bw.length - 1].kg)} kg (${fmtDate(bw[bw.length - 1].date)}) ${bw.length > 1 ? `<button class="link" data-action="delBw">șterge ultima</button>` : ''}</div>` : ''}</div>`;
+      ${bw.length ? `<div class="muted small">Ultima: ${fmtKg(bw[bw.length - 1].kg)} kg (${fmtDate(bw[bw.length - 1].date)})${bw[bw.length - 1].health ? ' · din Apple Health' : ''} ${bw.length > 1 ? `<button class="link" data-action="delBw">șterge ultima</button>` : ''}</div>` : ''}</div>`;
     return h;
   }
 
@@ -799,10 +799,31 @@ if (typeof document !== 'undefined') {
       const j = await r.json();
       if (!j.ok) throw new Error(j.error || 'eroare');
       S.settings.lastSync = new Date().toISOString(); S.settings.lastSyncStatus = '✓';
+      await pullWeights();
       if (manual) toast('Sincronizat ✓');
     } catch (e) { S.settings.lastSyncStatus = 'Eroare: ' + e.message; if (manual) toast('Sincronizare eșuată: ' + e.message); }
     save(false); if (ui.tab === 'setari') rerender();
   }
+  // Greutatea din Apple Health (trimisa de Scurtaturi la script) -> in aplicatie. Cantaririle notate manual au prioritate.
+  async function pullWeights() {
+    try {
+      const { syncUrl, syncToken } = S.settings;
+      const r = await fetch(`${syncUrl}?action=bw&token=${encodeURIComponent(syncToken)}`);
+      const j = await r.json();
+      if (!j.ok || !Array.isArray(j.weights)) return;
+      let added = 0;
+      for (const w of j.weights) {
+        const cur = S.bodyweight.find(b => b.date === w.date);
+        if (cur && !cur.health) continue;
+        if (cur && cur.kg === w.kg) continue;
+        S.bodyweight = S.bodyweight.filter(b => b.date !== w.date).concat({ date: w.date, kg: w.kg, health: true }); added++;
+      }
+      if (added) { save(false); if (ui.tab !== 'azi') rerender(); }
+    } catch (e) { /* fara internet sau script vechi */ }
+  }
+  let lastPull = 0;
+  function pullIfDue() { if (S.settings.syncUrl && navigator.onLine && Date.now() - lastPull > 10 * 60000) { lastPull = Date.now(); pullWeights(); } }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) pullIfDue(); });
   window.addEventListener('online', () => { if (S.settings.syncUrl) syncNow(false); });
   async function restore() {
     const { syncUrl, syncToken } = S.settings;
@@ -960,4 +981,5 @@ if (typeof document !== 'undefined') {
   load();
   render();
   tickClock();
+  pullIfDue();
 }
