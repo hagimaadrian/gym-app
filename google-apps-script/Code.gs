@@ -1,8 +1,9 @@
 /**
  * GYM app – sincronizare cu Google Sheets
  *
- * Instalare (o singura data), in tabelul "GYM and Sports":
- *  1. Extensii -> Apps Script. Sterge ce e acolo si lipeste tot acest fisier. Salveaza.
+ * Instalare (o singura data):
+ *  1. script.google.com -> New project (sau Extensii -> Apps Script din tabel). Lipeste tot acest fisier. Salveaza.
+ *     SHEET_ID de mai jos = ID-ul tabelului "GYM and Sports" (din adresa lui).
  *  2. Sus, alege functia "setup" si apasa Run. Accepta permisiunile.
  *     In "Execution log" apare codul secret (TOKEN) – il copiezi in aplicatie.
  *  3. Deploy -> New deployment -> tip "Web app":
@@ -13,7 +14,9 @@
  * si App_Backup (copia completa, folosita la "Restaureaza din Sheets"). Celelalte foi nu sunt atinse.
  */
 
+const SHEET_ID = '1AkxibK5BUnNI84OdWJL1TKVzBkePgNZL65E95xI9DUk'; // tabelul GYM and Sports
 const TOKEN_KEY = 'GYM_TOKEN';
+const book_ = () => SpreadsheetApp.openById(SHEET_ID);
 const BACKUP_SHEET = 'App_Backup';
 const CHUNK = 40000;
 
@@ -30,7 +33,7 @@ function doPost(e) {
     lock.waitLock(20000);
     const p = JSON.parse(e.postData.contents);
     checkToken_(p.token);
-    const ss = SpreadsheetApp.getActive();
+    const ss = book_();
     const tables = p.tables || {};
     Object.keys(tables).forEach(name => {
       if (!/^App_/.test(name)) return; // scrie doar in foile aplicatiei
@@ -84,7 +87,7 @@ function writeBackup_(ss, text) {
 }
 
 function readBackup_() {
-  const sh = SpreadsheetApp.getActive().getSheetByName(BACKUP_SHEET);
+  const sh = book_().getSheetByName(BACKUP_SHEET);
   if (!sh || sh.getLastRow() < 2) return null;
   const vals = sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues();
   return JSON.parse(vals.map(r => String(r[0]).slice(1)).join(''));
