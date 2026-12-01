@@ -7,7 +7,7 @@ Aplicație web (PWA) pentru iPhone: merge offline, datele stau pe telefon și se
 2. Butonul Share → **Adaugă pe ecranul principal**.
 
 ## Ce face
-- **Azi**: ciclul, săptămâna și faza (Încălzire → Încărcare progresivă → MAX → Deload), exercițiile zilei cu variante de rezervă, greutatea recomandată pe fiecare serie, cronometru de pauză, verdict „prea greu / prea ușor”, total pe zi și comparații.
+- **Azi**: ciclul, săptămâna și faza (Încălzire → Încărcare progresivă → MAX → Deload), exercițiile zilei cu variante de rezervă, greutatea recomandată pe fiecare serie, cronometru de pauză, cronometru de ședință (vizibil mereu sus), verdict „prea greu / prea ușor”, total pe zi și comparații.
 - **Progres**: 1RM estimat și volum în timp, recorduri, comparații pe sesiune / săptămână / ciclu / an, serii grele pe grupă musculară, istoric.
 - **Obiective**: progres spre țintă (kg fix sau × greutatea corporală) și termen estimat; jurnal de greutate corporală.
 - **Setări**: cicluri, exerciții și 1RM de pornire, sincronizare Google Sheets, copie de siguranță.

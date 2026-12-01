@@ -2,7 +2,7 @@
 /* GYM app – jurnal de antrenament offline (PWA)
    Datele stau pe telefon (localStorage) si se copiaza in Google Sheets la sincronizare. */
 
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.1.0';
 const LS_KEY = 'gymapp.v1';
 
 /* ---------------- Faze si scheme ---------------- */
@@ -245,6 +245,13 @@ function e1rmSeries(exId) {
 const latestBw = () => { const b = [...S.bodyweight].sort((a, c) => a.date.localeCompare(c.date)); return b.length ? b[b.length - 1] : null; };
 function goalTarget(g) { if (g.type === 'kg') return g.value; const bw = latestBw(); return bw ? g.value * bw.kg : null; }
 
+/* ---------------- Durata sedintei ---------------- */
+// startedAt / warmupEnd / endedAt = momente (ms). Sedinta neterminata: durata pana acum.
+function sessionDuration(s, now) {
+  if (!s || !s.startedAt) return null;
+  return (s.endedAt || now || s.startedAt) - s.startedAt;
+}
+
 /* ---------------- Export pentru Google Sheets ---------------- */
 function buildTables() {
   const serii = [['Data', 'Ciclu', 'Saptamana', 'Faza', 'Ziua', 'Grupa', 'Exercitiu', 'Seria', 'Tip', 'Kg', 'Repetari', 'RIR', 'Kg tinta', 'Rep tinta', 'Pauza (s)', 'Volum (kg)', '1RM estimat', 'ID']];
@@ -258,13 +265,17 @@ function buildTables() {
   const cardio = [['Data', 'Ziua', 'Activitate', 'Minute', 'Puls mediu', 'Puls maxim', 'Notite']];
   for (const s of sortedSessions()) for (const c of s.cardio || []) cardio.push([s.date, dayByKey(s.dayKey)?.name || '', actById(c.act)?.name || c.act, c.minutes ?? '', c.hrAvg ?? '', c.hrMax ?? '', c.note || '']);
   const greutate = [['Data', 'Greutate (kg)']].concat([...S.bodyweight].sort((a, b) => a.date.localeCompare(b.date)).map(b => [b.date, b.kg]));
-  const note = [['Data', 'Ziua', 'Notite']].concat(sortedSessions().filter(s => s.note).map(s => [s.date, dayByKey(s.dayKey)?.name || '', s.note]));
-  return { App_Serii: serii, App_Cardio: cardio, App_Greutate: greutate, App_Notite: note };
+  const hm = t => t ? new Date(t).toTimeString().slice(0, 5) : '';
+  const sedinte = [['Data', 'Ziua', 'Start', 'Final', 'Durata (min)', 'Incalzire generala (min)', 'Notite']].concat(sortedSessions().map(s => {
+    const d = sessionDuration(s), w = s.startedAt && s.warmupEnd ? Math.round((s.warmupEnd - s.startedAt) / 60000) : '';
+    return [s.date, dayByKey(s.dayKey)?.name || '', hm(s.startedAt), hm(s.endedAt), d != null ? Math.round(d / 60000) : '', w, s.note || ''];
+  }));
+  return { App_Serii: serii, App_Cardio: cardio, App_Greutate: greutate, App_Sedinte: sedinte };
 }
 
 /* ---------------- Exporturi pentru teste (Node) ---------------- */
 if (typeof module !== 'undefined') {
-  module.exports = { e1rmOf, pctFor, weekInfo, prescribe, targetKg, current1RM, judge, aggregate, allSets, buildTables, regressionPerDay, mondayOf, addDays,
+  module.exports = { sessionDuration, e1rmOf, pctFor, weekInfo, prescribe, targetKg, current1RM, judge, aggregate, allSets, buildTables, regressionPerDay, mondayOf, addDays,
     setState: s => { S = s; }, defaultState, PHASES };
 }
 
@@ -366,6 +377,24 @@ if (typeof document !== 'undefined') {
     for (let o = 0; o < 7; o++) { const d = S.days.find(x => x.weekday === (wd + o) % 7); if (d) return d.key; }
     return S.days[0].key;
   }
+  const hms = ms => { const t = Math.max(0, Math.floor(ms / 1000)); const hh = Math.floor(t / 3600), mm = Math.floor(t % 3600 / 60), ss = t % 60; return (hh ? hh + ':' + String(mm).padStart(2, '0') : mm) + ':' + String(ss).padStart(2, '0'); };
+  function renderClockCard(sess) {
+    if (!sess || !sess.startedAt) return `<div class="card clockcard"><button class="btn big" data-action="startSession">▶ Începe ședința</button><span class="muted small">Pornește-l când începi încălzirea (bandă, coardă…)</span></div>`;
+    const running = !sess.endedAt;
+    const warm = sess.warmupEnd ? `Încălzire generală: <b>${hms(sess.warmupEnd - sess.startedAt)}</b>` : (running ? `<button class="chip" data-action="warmupDone">✓ Am terminat încălzirea</button>` : '');
+    return `<div class="card clockcard ${running ? 'running' : ''}">
+      <div><div class="muted small">${running ? 'Ședință în curs' : 'Ședință terminată'} · start ${new Date(sess.startedAt).toTimeString().slice(0, 5)}</div>
+      <div class="clockbig" data-clock="${sess.id}">${hms(sessionDuration(sess, Date.now()))}</div><div class="small">${warm}</div></div>
+      <div class="col">${running ? '<button class="btn ghost" data-action="endSession">■ Termină</button>' : '<button class="link" data-action="resumeSession">reia</button>'}<button class="link danger small" data-action="resetSession">resetează</button></div></div>`;
+  }
+  // ceasul de sus: ședința în curs (oricare ar fi ziua afișată)
+  function runningSession() { return Object.values(S.sessions).find(s => s.startedAt && !s.endedAt && Date.now() - s.startedAt < 6 * 3600000); }
+  function tickClock() {
+    const r = runningSession(), el = document.getElementById('clock');
+    if (el) { el.hidden = !r; if (r) el.textContent = '⏱ ' + hms(Date.now() - r.startedAt); }
+    for (const c of document.querySelectorAll('[data-clock]')) { const s = S.sessions[c.dataset.clock]; if (s) c.textContent = hms(sessionDuration(s, Date.now())); }
+  }
+  setInterval(tickClock, 1000);
   function lastSetTs(sess) {
     let t = 0;
     for (const en of Object.values(sess.entries || {})) for (const st of en.sets || []) if (st.ts > t) t = st.ts;
@@ -477,6 +506,7 @@ if (typeof document !== 'undefined') {
     const day = dayByKey(ui.dayKey);
     const sess = getSession(false);
     let h = renderHero(info);
+    h += renderClockCard(sess);
     h += `<div class="card row wrap"><input type="date" value="${ui.date}" data-change="date">
       <div class="chips">${S.days.map(d => `<button class="chip ${d.key === ui.dayKey ? 'on' : ''}" data-action="day" data-key="${d.key}">${esc(d.name)}</button>`).join('')}</div></div>`;
     if (day.kind === 'strength') {
@@ -566,7 +596,7 @@ if (typeof document !== 'undefined') {
     // istoric
     const hist = sortedSessions().reverse().slice(0, 15);
     h += `<div class="card"><h3>Istoric</h3>${hist.length ? hist.map(s => { const a = dayTotals(s.date, s.date, s.dayKey); const i = weekInfo(s.date); const c = (s.cardio || []).map(x => actById(x.act)?.name).join(', ');
-      return `<button class="hist" data-action="open" data-date="${s.date}" data-key="${s.dayKey}"><b>${fmtDate(s.date)} · ${esc(dayByKey(s.dayKey)?.name || '')}</b><span class="muted small">${i ? `C${i.cycleNo} S${i.week} ${PHASES[i.phase].label}` : ''}</span><span>${a.sets ? `${fmtInt(a.vol)} kg · ${a.sets} serii` : ''}${c ? ' ' + esc(c) : ''}</span></button>`; }).join('') : '<p class="muted">Nicio sesiune încă.</p>'}</div>`;
+      return `<button class="hist" data-action="open" data-date="${s.date}" data-key="${s.dayKey}"><b>${fmtDate(s.date)} · ${esc(dayByKey(s.dayKey)?.name || '')}</b><span class="muted small">${i ? `C${i.cycleNo} S${i.week} ${PHASES[i.phase].label}` : ''}</span><span>${a.sets ? `${fmtInt(a.vol)} kg · ${a.sets} serii` : ''}${c ? ' ' + esc(c) : ''}${s.startedAt ? ` · ⏱ ${Math.round(sessionDuration(s, Date.now()) / 60000)} min` : ''}</span></button>`; }).join('') : '<p class="muted">Nicio sesiune încă.</p>'}</div>`;
     return h;
   }
 
@@ -696,6 +726,7 @@ if (typeof document !== 'undefined') {
       };
       if (!old && prevTs && now - prevTs < 15 * 60000) set.rest = Math.max(0, Math.round((now - prevTs) / 1000 - reps * 3));
       en.sets = en.sets.filter(s => s.idx !== idx).concat(set).sort((a, b) => a.idx - b.idx);
+      if (!sess.startedAt) sess.startedAt = now;
       sess.updatedAt = now; ui.editing = null;
       save();
       if (!old) { unlockAudio(); startTimer(set.tRest || 120, exById(exId).name); }
@@ -754,6 +785,12 @@ if (typeof document !== 'undefined') {
     },
     timerAdd: () => { if (timer.end) { timer.end = Math.max(Date.now(), timer.end) + 30000; timer.total += 30; timer.fired = false; tickTimer(); } },
     timerStop: () => stopTimer(),
+    startSession: () => { const s = getSession(true); s.startedAt = Date.now(); s.endedAt = null; s.warmupEnd = null; save(); rerender(); tickClock(); },
+    warmupDone: () => { const s = getSession(false); if (s) { s.warmupEnd = Date.now(); save(); rerender(); } },
+    endSession: () => { const s = getSession(false); if (s) { s.endedAt = Date.now(); save(); stopTimer(); rerender(); tickClock(); } },
+    resumeSession: () => { const s = getSession(false); if (s) { s.endedAt = null; save(); rerender(); tickClock(); } },
+    resetSession: () => { const s = getSession(false); if (s && confirm('Resetez cronometrul ședinței?')) { s.startedAt = s.endedAt = s.warmupEnd = null; save(); rerender(); tickClock(); } },
+    clock: () => { const r = runningSession(); if (r) { ui.date = r.date; ui.dayKey = r.dayKey; ui.tab = 'azi'; render(); } },
     reload: () => location.reload(),
   };
   const changes = {
@@ -788,4 +825,5 @@ if (typeof document !== 'undefined') {
 
   load();
   render();
+  tickClock();
 }

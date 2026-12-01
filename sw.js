@@ -1,6 +1,6 @@
 // Service worker: aplicatia merge si fara internet.
 // La fiecare versiune noua se schimba CACHE, iar telefonul descarca fisierele noi.
-const CACHE = 'gym-v1.0.0';
+const CACHE = 'gym-v1.1.0';
 const FILES = ['./', 'index.html', 'app.js', 'style.css', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', e => {

@@ -9,7 +9,7 @@
  *       Execute as: Me   |   Who has access: Anyone
  *     Apasa Deploy si copiaza "Web app URL" in aplicatie (Setari -> Sincronizare).
  *
- * Aplicatia scrie foile: App_Serii, App_Cardio, App_Greutate, App_Notite (rescrise la fiecare sincronizare)
+ * Aplicatia scrie foile: App_Serii, App_Cardio, App_Greutate, App_Sedinte (rescrise la fiecare sincronizare)
  * si App_Backup (copia completa, folosita la "Restaureaza din Sheets"). Celelalte foi nu sunt atinse.
  */
 
