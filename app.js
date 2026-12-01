@@ -2,7 +2,7 @@
 /* GYM app – jurnal de antrenament offline (PWA)
    Datele stau pe telefon (localStorage) si se copiaza in Google Sheets la sincronizare. */
 
-const APP_VERSION = '1.1.1';
+const APP_VERSION = '1.1.2';
 const LS_KEY = 'gymapp.v1';
 
 /* ---------------- Faze si scheme ---------------- */
@@ -381,9 +381,10 @@ if (typeof document !== 'undefined') {
   function renderClockCard(sess) {
     if (!sess || !sess.startedAt) return `<div class="card clockcard"><button class="btn big" data-action="startSession">▶ Începe ședința</button><span class="muted small">Pornește-l când începi încălzirea (bandă, coardă…)</span></div>`;
     const running = !sess.endedAt;
-    const warm = sess.warmupEnd ? `Încălzire generală: <b>${hms(sess.warmupEnd - sess.startedAt)}</b>` : (running ? `<button class="chip" data-action="warmupDone">✓ Am terminat încălzirea</button>` : '');
+    const warm = sess.warmupEnd ? `din care încălzire <b>${hms(sess.warmupEnd - sess.startedAt)}</b> · antrenament <b data-clock-train="${sess.id}">${hms(sessionDuration(sess, Date.now()) - (sess.warmupEnd - sess.startedAt))}</b>`
+      : (running ? `<button class="chip" data-action="warmupDone">Marchează finalul încălzirii</button> <span class="muted">(ceasul merge mai departe)</span>` : '');
     return `<div class="card clockcard ${running ? 'running' : ''}">
-      <div><div class="muted small">${running ? 'Ședință în curs' : 'Ședință terminată'} · start ${new Date(sess.startedAt).toTimeString().slice(0, 5)}</div>
+      <div><div class="muted small">${running ? 'Durata totală a ședinței' : 'Ședință terminată'} · start ${new Date(sess.startedAt).toTimeString().slice(0, 5)}</div>
       <div class="clockbig" data-clock="${sess.id}">${hms(sessionDuration(sess, Date.now()))}</div><div class="small">${warm}</div></div>
       <div class="col">${running ? '<button class="btn ghost" data-action="endSession">■ Termină</button>' : '<button class="link" data-action="resumeSession">reia</button>'}<button class="link danger small" data-action="resetSession">resetează</button></div></div>`;
   }
@@ -393,6 +394,7 @@ if (typeof document !== 'undefined') {
     const r = runningSession(), el = document.getElementById('clock');
     if (el) { el.hidden = !r; if (r) el.textContent = '⏱ ' + hms(Date.now() - r.startedAt); }
     for (const c of document.querySelectorAll('[data-clock]')) { const s = S.sessions[c.dataset.clock]; if (s) c.textContent = hms(sessionDuration(s, Date.now())); }
+    for (const c of document.querySelectorAll('[data-clock-train]')) { const s = S.sessions[c.dataset.clockTrain]; if (s && s.warmupEnd) c.textContent = hms(sessionDuration(s, Date.now()) - (s.warmupEnd - s.startedAt)); }
   }
   setInterval(tickClock, 1000);
   function lastSetTs(sess) {
