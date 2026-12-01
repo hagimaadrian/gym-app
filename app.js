@@ -2,7 +2,7 @@
 /* GYM app – jurnal de antrenament offline (PWA)
    Datele stau pe telefon (localStorage) si se copiaza in Google Sheets la sincronizare. */
 
-const APP_VERSION = '1.3.3';
+const APP_VERSION = '1.4.0';
 const LS_KEY = 'gymapp.v1';
 
 /* ---------------- Faze si scheme ---------------- */
@@ -436,12 +436,26 @@ if (typeof document !== 'undefined') {
       : (running ? `<button class="chip" data-action="warmupDone">Marchează finalul încălzirii</button> <span class="muted">(ceasul merge mai departe)</span>` : '');
     return `<div class="card clockcard ${running ? 'running' : ''}">
       <div><div class="muted small">${running ? 'Durata totală a ședinței' : 'Ședință terminată'} · start ${new Date(sess.startedAt).toTimeString().slice(0, 5)}</div>
-      <div class="clockbig" data-clock="${sess.id}">${hms(sessionDuration(sess, Date.now()))}</div><div class="small">${warm}</div></div>
+      <div class="clockbig" data-clock="${sess.id}">${hms(sessionDuration(sess, Date.now()))}</div><div class="small">${warm}</div>
+      ${sess.autoEnded ? '<div class="small muted">Închisă automat după 3 ore, la ultima serie notată (uitasei să apeși Termină).</div>' : ''}</div>
       <div class="col">${running ? '<button class="btn ghost" data-action="endSession">■ Termină</button>' : '<button class="link" data-action="resumeSession">reia</button>'}<button class="link danger small" data-action="resetSession">resetează</button></div></div>`;
   }
   // ceasul de sus: ședința în curs (oricare ar fi ziua afișată)
-  function runningSession() { return Object.values(S.sessions).find(s => s.startedAt && !s.endedAt && Date.now() - s.startedAt < 6 * 3600000); }
+  function runningSession() { return Object.values(S.sessions).find(s => s.startedAt && !s.endedAt); }
+  // Ședință uitată pornită: după 3 ore se închide singură, la ultima activitate (ultima serie / cardio salvat)
+  const AUTO_END_MS = 3 * 3600000;
+  function autoEndSessions() {
+    let changed = false;
+    for (const s of Object.values(S.sessions)) {
+      if (!s.startedAt || s.endedAt || Date.now() - s.startedAt < AUTO_END_MS) continue;
+      const last = Math.max(lastSetTs(s), s.updatedAt || 0);
+      s.endedAt = last > s.startedAt + 60000 ? Math.min(last, s.startedAt + AUTO_END_MS) : s.startedAt + AUTO_END_MS;
+      s.autoEnded = true; changed = true;
+    }
+    if (changed) { save(); if (ui.tab === 'azi') rerender(); }
+  }
   function tickClock() {
+    autoEndSessions();
     const r = runningSession(), el = document.getElementById('clock');
     if (el) { el.hidden = !r; if (r) el.textContent = '⏱ ' + hms(Date.now() - r.startedAt); }
     for (const c of document.querySelectorAll('[data-clock]')) { const s = S.sessions[c.dataset.clock]; if (s) c.textContent = hms(sessionDuration(s, Date.now())); }
@@ -480,7 +494,7 @@ if (typeof document !== 'undefined') {
     }
     const kgV = set ? set.kg : tKg ?? '';
     const repV = set ? set.reps : reps ?? '';
-    const rirV = set ? set.rir : (presc.rir != null ? Math.min(5, presc.rir) : null);
+    const rirV = set ? set.rir : null;
     const rirOpts = ['', 0, 1, 2, 3, 4, 5].map(v => `<option value="${v}" ${v !== '' && rirV === v ? 'selected' : ''}>${v === '' ? 'RIR' : v === 5 ? '5+' : v}</option>`).join('');
     return `<div class="setrow todo ${kind}" data-row="${slot.id}:${i}" data-swipe="${slot.id}:${i}">
       <span class="sn">${i + 1}</span><span class="kind">${KIND_LABEL[kind] || ''}</span>
@@ -856,8 +870,8 @@ if (typeof document !== 'undefined') {
     startSession: () => { const s = getSession(true); s.startedAt = Date.now(); s.endedAt = null; s.warmupEnd = null; save(); rerender(); tickClock(); },
     warmupDone: () => { const s = getSession(false); if (s) { s.warmupEnd = Date.now(); save(); rerender(); } },
     endSession: () => { const s = getSession(false); if (s) { s.endedAt = Date.now(); save(); stopTimer(); rerender(); tickClock(); } },
-    resumeSession: () => { const s = getSession(false); if (s) { s.endedAt = null; save(); rerender(); tickClock(); } },
-    resetSession: () => { const s = getSession(false); if (s && confirm('Resetez cronometrul ședinței?')) { s.startedAt = s.endedAt = s.warmupEnd = null; save(); rerender(); tickClock(); } },
+    resumeSession: () => { const s = getSession(false); if (s) { s.endedAt = null; s.autoEnded = false; save(); rerender(); tickClock(); } },
+    resetSession: () => { const s = getSession(false); if (s && confirm('Resetez cronometrul ședinței?')) { s.startedAt = s.endedAt = s.warmupEnd = null; s.autoEnded = false; save(); rerender(); tickClock(); } },
     clock: () => { const r = runningSession(); if (r) { ui.date = r.date; ui.dayKey = r.dayKey; ui.tab = 'azi'; render(); } },
     reload: () => location.reload(),
   };
