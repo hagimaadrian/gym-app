@@ -2,7 +2,7 @@
 /* GYM app – jurnal de antrenament offline (PWA)
    Datele stau pe telefon (localStorage) si se copiaza in Google Sheets la sincronizare. */
 
-const APP_VERSION = '1.4.1';
+const APP_VERSION = '1.5.0';
 const LS_KEY = 'gymapp.v1';
 
 /* ---------------- Faze si scheme ---------------- */
@@ -175,6 +175,15 @@ function current1RM(exId, beforeDate) {
   return ex && ex.start1RM ? { value: ex.start1RM, date: null, source: 'start' } : null;
 }
 
+// Pauza de la ultima sedinta de forta (vacanta, boala). >= 14 zile: greutati -5%; >= 28 zile: -10%
+const GAP_SOFT = 14, GAP_HARD = 28;
+function gapInfo(date) {
+  const prev = sortedSessions().filter(s => s.date < date && Object.values(s.entries || {}).some(e => (e.sets || []).length)).pop();
+  if (!prev) return null;
+  const days = daysBetween(prev.date, date);
+  return { days, last: prev.date, factor: days >= GAP_HARD ? 0.9 : days >= GAP_SOFT ? 0.95 : 1 };
+}
+
 // Verdict pe seriile de lucru ale unui exercitiu
 function judge(sets) {
   const w = sets.filter(s => (s.kind === 'work' || s.kind === 'amrap') && s.reps != null);
@@ -282,7 +291,7 @@ function buildTables() {
 
 /* ---------------- Exporturi pentru teste (Node) ---------------- */
 if (typeof module !== 'undefined') {
-  module.exports = { schemeFor, sessionDuration, e1rmOf, pctFor, weekInfo, prescribe, targetKg, current1RM, judge, aggregate, allSets, buildTables, regressionPerDay, mondayOf, addDays,
+  module.exports = { gapInfo, schemeFor, sessionDuration, e1rmOf, pctFor, weekInfo, prescribe, targetKg, current1RM, judge, aggregate, allSets, buildTables, regressionPerDay, mondayOf, addDays,
     setState: s => { S = s; }, defaultState, PHASES };
 }
 
@@ -522,7 +531,9 @@ if (typeof document !== 'undefined') {
     const entry = sess && sess.entries[slot.id];
     const exId = ui.variant[slot.id] || (entry && entry.exId) || slot.variants[0];
     const ex = exById(exId);
-    const one = current1RM(exId, ui.date);
+    const one0 = current1RM(exId, ui.date);
+    const gap = gapInfo(ui.date);
+    const one = one0 && gap && gap.factor < 1 ? { ...one0, value: one0.value * gap.factor, reduced: Math.round((1 - gap.factor) * 100) } : one0;
     const scheme = schemeFor(info ? info.phase : 'pro');
     const sets = (entry && entry.sets) || [];
     const n = Math.max(scheme.length, sets.length ? Math.max(...sets.map(s => s.idx)) + 1 : 0) + (ui.extra && ui.extra[slot.id] || 0);
@@ -547,7 +558,7 @@ if (typeof document !== 'undefined') {
     const goal = S.goals.find(g => g.exId === exId);
     const gT = goal ? goalTarget(goal) : null;
     return `<div class="card slot">
-      <div class="slot-head"><h3>${esc(slot.name)}</h3><span class="muted small">${one ? `1RM ${one.source === 'start' ? 'de pornire' : 'estimat'}: <b>${fmtKg(one.value)} kg</b>` : 'fără 1RM — alege o greutate de probă'}</span></div>
+      <div class="slot-head"><h3>${esc(slot.name)}</h3><span class="muted small">${one ? `1RM ${one.source === 'start' ? 'de pornire' : 'estimat'}: <b>${fmtKg(one.value)} kg</b>${one.reduced ? ` <span class="warnc">(−${one.reduced}% după pauză)</span>` : ''}` : 'fără 1RM — alege o greutate de probă'}</span></div>
       ${chips}
       ${goal && gT && one ? `<div class="goalbar small"><span style="width:${Math.min(100, one.value / gT * 100)}%"></span><em>${fmtKg(one.value)} / ${fmtKg(gT)} kg obiectiv</em></div>` : ''}
       ${warmupHint(exId, one && one.value, info)}
@@ -590,6 +601,14 @@ if (typeof document !== 'undefined') {
     h += renderClockCard(sess);
     h += `<div class="card row wrap"><input type="date" value="${ui.date}" data-change="date">
       <div class="chips">${S.days.map(d => `<button class="chip ${d.key === ui.dayKey ? 'on' : ''}" data-action="day" data-key="${d.key}">${esc(d.name)}</button>`).join('')}</div></div>`;
+    const gap = gapInfo(ui.date);
+    if (gap && gap.days >= GAP_SOFT) {
+      const fresh = info && info.week === 1;
+      h += `<div class="card gapcard"><b>Revenire după pauză</b>
+        <div class="small">Ultima ședință de forță: ${fmtDate(gap.last)} (acum ${gap.days} zile). Greutățile recomandate sunt reduse cu ${Math.round((1 - gap.factor) * 100)}% până la prima ședință notată.</div>
+        ${fresh ? '<div class="small muted">Ești deja în săptămâna 1 a unui ciclu — perfect pentru revenire.</div>'
+          : `<div class="small">${gap.days >= GAP_HARD ? 'Recomand' : 'Poți'} să reîncepi ciclul de la săptămâna 1 (încălzire), ca să urci treptat.</div><button class="btn" data-action="restartCycle">Începe ciclu nou din această săptămână</button>`}</div>`;
+    }
     if (day.kind === 'strength') {
       for (const sid of day.slots) h += renderSlot(slotById(sid), sess, info);
     }
@@ -869,6 +888,14 @@ if (typeof document !== 'undefined') {
     },
     timerAdd: () => { if (timer.end) { timer.end = Math.max(Date.now(), timer.end) + 30000; timer.total += 30; timer.fired = false; tickTimer(); } },
     timerStop: () => stopTimer(),
+    restartCycle: () => {
+      const start = mondayOf(ui.date);
+      const cur = weekInfo(ui.date), last = sortedCycles().pop();
+      const n = (cur && cur.cycle.loadWeeks) || (last && last.loadWeeks) || 4;
+      if (!confirm(`Încep un ciclu nou de ${n}+2 săptămâni din ${fmtDate(start)}? Ciclul curent se oprește aici (istoricul rămâne).`)) return;
+      S.cycles.push({ id: uid(), start, loadWeeks: n });
+      save(); toast('Ciclu nou început ✓'); render();
+    },
     showHidden: el => { const sess = getSession(false); if (sess && sess.hidden) { delete sess.hidden[el.dataset.slot]; save(); } if (ui.extra) ui.extra[el.dataset.slot] = 0; rerender(); },
     resetSchemes: () => { S.schemes = JSON.parse(JSON.stringify(DEFAULT_SCHEMES)); save(); toast('Scheme resetate ✓'); rerender(); },
     undo: () => { const f = ui.undo; ui.undo = null; $('#toast').hidden = true; if (f) f(); },
