@@ -2,7 +2,7 @@
 /* GYM app – jurnal de antrenament offline (PWA)
    Datele stau pe telefon (localStorage) si se copiaza in Google Sheets la sincronizare. */
 
-const APP_VERSION = '1.7.0';
+const APP_VERSION = '1.8.0';
 const LS_KEY = 'gymapp.v1';
 
 /* ---------------- Faze si scheme ---------------- */
@@ -110,6 +110,7 @@ let S = defaultState();
 const exById = id => S.exercises.find(e => e.id === id);
 const slotById = id => S.slots.find(s => s.id === id);
 const dayByKey = k => S.days.find(d => d.key === k);
+const sortedDays = () => [...S.days].sort((a, b) => ((a.weekday + 6) % 7) - ((b.weekday + 6) % 7));
 const actById = id => S.activities.find(a => a.id === id);
 const schemeFor = phase => (S.schemes && S.schemes[phase] && S.schemes[phase].length ? S.schemes[phase] : DEFAULT_SCHEMES[phase]);
 
@@ -274,6 +275,7 @@ function sessionDuration(s, now) {
 }
 
 /* ---------------- Export pentru Google Sheets ---------------- */
+const noDia = v => typeof v === 'string' ? v.normalize('NFD').replace(/[\u0300-\u036f]/g, '') : v;
 function buildTables() {
   const serii = [['Data', 'Ciclu', 'Saptamana', 'Faza', 'Ziua', 'Grupa', 'Exercitiu', 'Seria', 'Tip', 'Kg', 'Repetari', 'RIR', 'Kg tinta', 'Rep tinta', 'Pauza (s)', 'Volum (kg)', '1RM estimat', 'ID']];
   const sets = allSets().sort((a, b) => (a.date + a.dayKey + a.slotId).localeCompare(b.date + b.dayKey + b.slotId) || a.idx - b.idx);
@@ -294,7 +296,8 @@ function buildTables() {
     const d = s.endedAt ? sessionDuration(s) : null, w = s.startedAt && s.warmupEnd ? Math.round((s.warmupEnd - s.startedAt) / 60000) : '';
     return [s.date, dayByKey(s.dayKey)?.name || '', hm(s.startedAt), s.startedAt && !s.endedAt ? 'in curs' : hm(s.endedAt), d != null ? Math.round(d / 60000) : '', w, s.note || ''];
   }));
-  return { App_Serii: serii, App_Cardio: cardio, App_Greutate: greutate, App_Sedinte: sedinte };
+  const clean = t => t.map(r => r.map(noDia)); // in tabel fara diacritice (usor de cautat/filtrat)
+  return { App_Serii: clean(serii), App_Cardio: clean(cardio), App_Greutate: greutate, App_Sedinte: clean(sedinte) };
 }
 
 /* ---------------- Exporturi pentru teste (Node) ---------------- */
@@ -601,14 +604,14 @@ if (typeof document !== 'undefined') {
   }
 
   function renderAzi() {
-    if (!ui.dayKey) ui.dayKey = defaultDayKey(ui.date);
+    if (!ui.dayKey || !dayByKey(ui.dayKey)) ui.dayKey = defaultDayKey(ui.date);
     const info = weekInfo(ui.date);
     const day = dayByKey(ui.dayKey);
     const sess = getSession(false);
     let h = renderHero(info);
     h += renderClockCard(sess);
     h += `<div class="card row wrap"><input type="date" value="${ui.date}" data-change="date">
-      <div class="chips">${S.days.map(d => `<button class="chip ${d.key === ui.dayKey ? 'on' : ''}" data-action="day" data-key="${d.key}">${esc(d.name)}</button>`).join('')}</div></div>`;
+      <div class="chips">${sortedDays().map(d => `<button class="chip ${d.key === ui.dayKey ? 'on' : ''}" data-action="day" data-key="${d.key}">${esc(d.name)}</button>`).join('')}</div></div>`;
     const gap = gapInfo(ui.date);
     if (gap && gap.days >= GAP_SOFT) {
       const fresh = info && info.week === 1;
@@ -617,17 +620,15 @@ if (typeof document !== 'undefined') {
         ${fresh ? '<div class="small muted">Ești deja în săptămâna 1 a unui ciclu — perfect pentru revenire.</div>'
           : `<div class="small">${gap.days >= GAP_HARD ? 'Recomand' : 'Poți'} să reîncepi ciclul de la săptămâna 1 (încălzire), ca să urci treptat.</div><button class="btn" data-action="restartCycle">Începe ciclu nou din această săptămână</button>`}</div>`;
     }
-    if (day.kind === 'strength') {
-      for (const sid of day.slots) h += renderSlot(slotById(sid), sess, info);
-    }
-    const acts = (day.activities || []).map(actById);
+    for (const sid of day.slots || []) { const sl = slotById(sid); if (sl) h += renderSlot(sl, sess, info); }
+    const acts = (day.activities || []).map(actById).filter(Boolean);
     const extra = (sess ? sess.cardio || [] : []).filter(c => !(day.activities || []).includes(c.act));
     for (const a of acts) h += renderCardio(a, sess && (sess.cardio || []).find(c => c.act === a.id));
     for (const c of extra) h += renderCardio(actById(c.act) || { id: c.act, name: c.act }, c);
     if (ui.extraAct) h += renderCardio(actById(ui.extraAct), null);
     h += `<div class="card row wrap"><select data-change="addCardio"><option value="">+ Adaugă cardio…</option>${S.activities.map(a => `<option value="${a.id}">${esc(a.name)}</option>`).join('')}</select></div>`;
     h += `<div class="card"><h3>Notițe</h3><textarea data-change="note" rows="2" placeholder="Cum te-ai simțit, aparate ocupate…">${esc(sess ? sess.note : '')}</textarea></div>`;
-    if (day.kind === 'strength' && sess) {
+    if ((day.slots || []).length && sess) {
       const t = dayTotals(ui.date, ui.date, ui.dayKey);
       const prevS = sortedSessions().filter(s => s.dayKey === ui.dayKey && s.date < ui.date).pop();
       const tp = prevS ? dayTotals(prevS.date, prevS.date, ui.dayKey) : null;
@@ -759,6 +760,18 @@ if (typeof document !== 'undefined') {
       <label>Săpt. încărcare<select id="c-n">${[2, 3, 4, 5, 6, 7, 8].map(n => `<option ${n === 4 ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
       <button class="btn" data-action="addCycle">Adaugă</button></div>
       <p class="muted small">Un ciclu de N săptămâni = 1 săpt. încălzire + N−1 progresive + 1 MAX + 1 deload.</p></div>`;
+    // ---- program saptamanal ----
+    const wdOpts = sel => [1, 2, 3, 4, 5, 6, 0].map(w => `<option value="${w}" ${w === sel ? 'selected' : ''}>${WEEKDAYS[w]}</option>`).join('');
+    h += `<div class="card"><h3>Program săptămânal</h3><p class="muted small">Ce faci în fiecare zi de antrenament. Bifează grupele de forță și activitățile de cardio.</p>
+      ${sortedDays().map(d => `<div class="dayed">
+        <div class="row between"><select data-change="dayWeekday" data-key="${d.key}">${wdOpts(d.weekday)}</select><button class="icon" data-action="delDay" data-key="${d.key}" aria-label="Șterge ziua">🗑</button></div>
+        <div class="chips">${S.slots.map(sl => `<button class="chip ${(d.slots || []).includes(sl.id) ? 'on' : ''}" data-action="toggleDaySlot" data-key="${d.key}" data-slot="${sl.id}">${esc(sl.name)}</button>`).join('')}</div>
+        <div class="chips">${S.activities.map(a => `<button class="chip ${(d.activities || []).includes(a.id) ? 'on' : ''}" data-action="toggleDayAct" data-key="${d.key}" data-act="${a.id}">🏃 ${esc(a.name)}</button>`).join('')}</div>
+      </div>`).join('')}
+      <div class="row wrap"><select id="d-wd">${wdOpts(4)}</select><button class="btn" data-action="addDay">+ Adaugă zi</button></div>
+      <h4>Grupă nouă (exercițiu nou)</h4><div class="inputs grid3"><input id="s-name" placeholder="Ex: Biceps"><input id="s-muscle" placeholder="Mușchi (ex: Brate)"><input id="s-ex" placeholder="Exercițiu (fără diacritice)"></div>
+      <div class="row wrap"><label class="chk"><input id="s-ph" type="checkbox"> gantere</label><button class="btn" data-action="addSlot">+ Adaugă grupa</button></div>
+      <h4>Activitate cardio nouă</h4><div class="row"><input id="a-name" placeholder="Ex: Inot"><button class="btn" data-action="addAct">+ Adaugă</button></div></div>`;
     h += `<div class="card"><h3>Serii de lucru pe fază</h3><p class="muted small">Repetările fiecărei serii, despărțite prin „-”. Se aplică la toate exercițiile. Peste 10 repetări = serie de încălzire.</p>
       ${Object.keys(PHASES).map(k => `<div class="exrow"><span><span class="pill" style="--c:${PHASES[k].color}">${PHASES[k].label}</span></span><input data-change="scheme" data-phase="${k}" value="${schemeFor(k).join('-')}" inputmode="numeric"></div>`).join('')}
       <button class="link" data-action="resetSchemes">Revino la 10-10-8-8-8</button></div>`;
@@ -923,6 +936,22 @@ if (typeof document !== 'undefined') {
     },
     timerAdd: () => { if (timer.end) { timer.end = Math.max(Date.now(), timer.end) + 30000; timer.total += 30; timer.fired = false; tickTimer(); } },
     timerStop: () => stopTimer(),
+    toggleDaySlot: el => { const d = dayByKey(el.dataset.key); const id = el.dataset.slot; d.slots = d.slots || [];
+      d.slots = d.slots.includes(id) ? d.slots.filter(x => x !== id) : S.slots.map(x => x.id).filter(x => d.slots.includes(x) || x === id); save(); rerender(); },
+    toggleDayAct: el => { const d = dayByKey(el.dataset.key); const id = el.dataset.act; d.activities = d.activities || [];
+      d.activities = d.activities.includes(id) ? d.activities.filter(x => x !== id) : d.activities.concat(id); save(); rerender(); },
+    addDay: () => { const w = +$('#d-wd').value; S.days.push({ key: 'D' + uid(), name: WEEKDAYS[w], weekday: w, kind: 'mixed', slots: [], activities: [] }); save(); toast('Zi adăugată — bifează ce faci în ea ✓'); rerender(); },
+    delDay: el => { const d = dayByKey(el.dataset.key); if (S.days.length < 2) return toast('Trebuie să rămână măcar o zi.'); if (!confirm(`Ștergi ${d.name} din program? Ședințele deja notate rămân în istoric.`)) return;
+      S.days = S.days.filter(x => x.key !== d.key); save(); rerender(); },
+    addSlot: () => {
+      const name = $('#s-name').value.trim(), exName = $('#s-ex').value.trim() || name, muscle = $('#s-muscle').value.trim() || name;
+      if (!name) return toast('Pune un nume grupei.');
+      const sid = 's_' + uid(), eid = 'x_' + uid(), ph = $('#s-ph').checked;
+      S.slots.push({ id: sid, name, muscle, variants: [eid] });
+      S.exercises.push({ id: eid, name: exName, slot: sid, step: ph ? 2 : 2.5, perHand: ph, start1RM: null });
+      save(); toast('Grupă adăugată — bifeaz-o la ziua dorită ✓'); rerender();
+    },
+    addAct: () => { const name = $('#a-name').value.trim(); if (!name) return toast('Pune un nume.'); S.activities.push({ id: 'a_' + uid(), name }); save(); toast('Activitate adăugată ✓'); rerender(); },
     restartCycle: () => {
       const start = mondayOf(ui.date);
       const cur = weekInfo(ui.date), last = sortedCycles().pop();
@@ -952,6 +981,7 @@ if (typeof document !== 'undefined') {
       if (!arr.length) { toast('Schemă invalidă'); el.value = schemeFor(el.dataset.phase).join('-'); return; }
       S.schemes = S.schemes || {}; S.schemes[el.dataset.phase] = arr; save(); toast('Schemă salvată ✓'); rerender();
     },
+    dayWeekday: el => { const d = dayByKey(el.dataset.key); d.weekday = +el.value; d.name = WEEKDAYS[d.weekday]; save(); rerender(); },
     start1RM: el => { const e = exById(el.dataset.ex); e.start1RM = num(el.value); save(); },
     import: el => {
       const f = el.files[0]; if (!f) return;

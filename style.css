@@ -115,3 +115,5 @@ textarea { resize: vertical; }
 .warm { background: rgba(96,165,250,.1); color: #bfdbfe; border-radius: 8px; padding: 6px 10px; margin-bottom: 6px; }
 
 .gapcard { border: 1px solid var(--warn); } .gapcard .btn { margin-top: 8px; } .warnc { color: var(--warn); }
+
+.dayed { border: 1px solid var(--line); border-radius: 12px; padding: 8px; margin-bottom: 8px; } .dayed select { width: auto; }
