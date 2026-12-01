@@ -10,7 +10,7 @@
  *       Execute as: Me   |   Who has access: Anyone
  *     Apasa Deploy si copiaza "Web app URL" in aplicatie (Setari -> Sincronizare).
  *
- * Greutate din Apple Health (Scurtaturi pe iPhone): POST cu {token, action:'bw', kg, date:'yyyy-MM-dd'}
+ * Greutate din Scurtaturi pe iPhone: GET ...exec?token=COD&action=bw&kg=72,5&date=yyyy-MM-dd (sau POST JSON cu aceleasi campuri)
  *   -> foaia App_Greutate_Health; aplicatia o preia la sincronizare.
  *
  * Aplicatia scrie foile: App_Serii, App_Cardio, App_Greutate, App_Sedinte (rescrise la fiecare sincronizare)
@@ -55,6 +55,10 @@ function doPost(e) {
 function doGet(e) {
   try {
     checkToken_(e.parameter.token);
+    if (e.parameter.action === 'bw' && e.parameter.kg) { // din Scurtaturi: ...exec?token=..&action=bw&kg=72,5&date=2026-12-01
+      const lock = LockService.getScriptLock(); lock.waitLock(20000);
+      try { return json_(addWeight_(book_(), e.parameter)); } finally { lock.releaseLock(); }
+    }
     if (e.parameter.action === 'bw') return json_({ ok: true, weights: readWeights_() });
     if (e.parameter.action === 'restore') return json_({ ok: true, data: readBackup_() });
     return json_({ ok: true, msg: 'GYM sync activ' });
