@@ -2,7 +2,7 @@
 /* GYM app – jurnal de antrenament offline (PWA)
    Datele stau pe telefon (localStorage) si se copiaza in Google Sheets la sincronizare. */
 
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.4.1';
 const LS_KEY = 'gymapp.v1';
 
 /* ---------------- Faze si scheme ---------------- */
@@ -260,11 +260,13 @@ function sessionDuration(s, now) {
 function buildTables() {
   const serii = [['Data', 'Ciclu', 'Saptamana', 'Faza', 'Ziua', 'Grupa', 'Exercitiu', 'Seria', 'Tip', 'Kg', 'Repetari', 'RIR', 'Kg tinta', 'Rep tinta', 'Pauza (s)', 'Volum (kg)', '1RM estimat', 'ID']];
   const sets = allSets().sort((a, b) => (a.date + a.dayKey + a.slotId).localeCompare(b.date + b.dayKey + b.slotId) || a.idx - b.idx);
+  let grp = '', nr = 0;
   for (const st of sets) {
+    const g = st.date + st.dayKey + st.slotId; nr = g === grp ? nr + 1 : 1; grp = g;
     const i = st.info, sl = slotById(st.slotId), ex = exById(st.exId);
     const e = e1rmOf(st.kg, st.reps, st.rir);
     serii.push([st.date, i ? i.cycleNo : '', i ? i.week : '', i ? PHASES[i.phase].sheet : '', dayByKey(st.dayKey)?.name || '', sl ? sl.muscle : '', ex ? ex.name : st.exId,
-      (st.idx ?? 0) + 1, KIND_SHEET[st.kind] || '', st.kg ?? '', st.reps ?? '', st.rir ?? '', st.tKg ?? '', st.tReps ?? '', st.rest ?? '', r1(setVol(st)), e ? r1(e) : '', st.id]);
+      nr, KIND_SHEET[st.kind] || '', st.kg ?? '', st.reps ?? '', st.rir ?? '', st.tKg ?? '', st.tReps ?? '', st.rest ?? '', r1(setVol(st)), e ? r1(e) : '', st.id]);
   }
   const cardio = [['Data', 'Ziua', 'Activitate', 'Minute', 'Puls mediu', 'Puls maxim', 'Notite']];
   for (const s of sortedSessions()) for (const c of s.cardio || []) cardio.push([s.date, dayByKey(s.dayKey)?.name || '', actById(c.act)?.name || c.act, c.minutes ?? '', c.hrAvg ?? '', c.hrMax ?? '', c.note || '']);
@@ -481,14 +483,14 @@ if (typeof document !== 'undefined') {
     </div>`;
   }
 
-  function renderSetRow(slot, exId, i, reps, presc, set, oneRM, editing) {
+  function renderSetRow(slot, exId, i, reps, presc, set, oneRM, editing, pos) {
     const ex = exById(exId);
     const tKg = reps ? targetKg(oneRM, presc, reps, ex.step) : null;
     const tgt = reps ? `${reps} × ${tKg != null ? fmtKg(tKg) + ' kg' : '? kg'}${presc.rir != null ? ` · RIR ${presc.rir}` : ''}` : 'serie extra';
     const kind = presc.kind;
     if (set && !editing) {
       const hit = set.tReps ? (set.reps >= set.tReps ? 'hit' : 'miss') : '';
-      return `<div class="setrow done ${kind}" data-swipe="${slot.id}:${i}"><span class="sn">${i + 1}</span><span class="kind">${KIND_LABEL[set.kind] || ''}</span>
+      return `<div class="setrow done ${kind}" data-swipe="${slot.id}:${i}"><span class="sn">${pos}</span><span class="kind">${KIND_LABEL[set.kind] || ''}</span>
         <span class="val ${hit}"><b>${fmtKg(set.kg)}</b> kg × <b>${set.reps}</b>${set.rir != null ? ` <small>RIR ${set.rir}</small>` : ''}</span>
         <button class="icon" data-action="editSet" data-slot="${slot.id}" data-idx="${i}" aria-label="Modifică">✎</button></div>`;
     }
@@ -497,7 +499,7 @@ if (typeof document !== 'undefined') {
     const rirV = set ? set.rir : null;
     const rirOpts = ['', 0, 1, 2, 3, 4, 5].map(v => `<option value="${v}" ${v !== '' && rirV === v ? 'selected' : ''}>${v === '' ? 'RIR' : v === 5 ? '5+' : v}</option>`).join('');
     return `<div class="setrow todo ${kind}" data-row="${slot.id}:${i}" data-swipe="${slot.id}:${i}">
-      <span class="sn">${i + 1}</span><span class="kind">${KIND_LABEL[kind] || ''}</span>
+      <span class="sn">${pos}</span><span class="kind">${KIND_LABEL[kind] || ''}</span>
       <div class="tgt small muted">${tgt}</div>
       <div class="inputs">
         <label><input class="kg" inputmode="decimal" value="${kgV}" placeholder="kg"><span>kg</span></label>
@@ -524,13 +526,15 @@ if (typeof document !== 'undefined') {
     const scheme = schemeFor(info ? info.phase : 'pro');
     const sets = (entry && entry.sets) || [];
     const n = Math.max(scheme.length, sets.length ? Math.max(...sets.map(s => s.idx)) + 1 : 0) + (ui.extra && ui.extra[slot.id] || 0);
-    let rows = '';
+    let rows = '', pos = 0;
+    const hiddenN = sess && sess.hidden ? (sess.hidden[slot.id] || []).filter(i => !sets.some(x => x.idx === i)).length : 0;
     for (let i = 0; i < n; i++) {
       const reps = scheme[i] || null;
       const set = sets.find(s => s.idx === i);
       if (!set && sess && sess.hidden && (sess.hidden[slot.id] || []).includes(i)) continue;
       const presc = reps ? prescribe(info, i, reps) : (set ? { kind: set.kind, rir: set.tRir, rest: set.tRest || 120 } : { kind: 'work', rir: null, rest: 120 });
-      rows += renderSetRow(slot, exId, i, reps, presc, set, one && one.value, ui.editing === `${slot.id}:${i}`);
+      pos++;
+      rows += renderSetRow(slot, exId, i, reps, presc, set, one && one.value, ui.editing === `${slot.id}:${i}`, pos);
     }
     const chips = slot.variants.length > 1 ? `<div class="chips">${slot.variants.map(v => `<button class="chip ${v === exId ? 'on' : ''}" data-action="variant" data-slot="${slot.id}" data-ex="${v}">${esc(exById(v).name)}</button>`).join('')}</div>` : '';
     const mySets = sets.map(s => ({ ...s, exId: s.exId || exId, info }));
@@ -548,7 +552,7 @@ if (typeof document !== 'undefined') {
       ${goal && gT && one ? `<div class="goalbar small"><span style="width:${Math.min(100, one.value / gT * 100)}%"></span><em>${fmtKg(one.value)} / ${fmtKg(gT)} kg obiectiv</em></div>` : ''}
       ${warmupHint(exId, one && one.value, info)}
       <div class="sets">${rows}</div>
-      <div class="row between"><button class="link" data-action="addSet" data-slot="${slot.id}">+ serie</button><span class="muted small">← glisează o serie ca s-o ștergi</span></div>
+      <div class="row between"><button class="link" data-action="addSet" data-slot="${slot.id}">+ serie</button><span class="muted small">${hiddenN ? `<button class="link" data-action="showHidden" data-slot="${slot.id}">↺ arată seriile scoase (${hiddenN})</button>` : '← glisează o serie ca s-o ștergi'}</span></div>
       ${ag.sets ? `<div class="sum">
         <div><span>Volum total</span><b>${fmtInt(ag.vol)} kg</b>${agPrev ? delta(ag.vol, agPrev.vol) : ''}</div>
         <div><span>Volum lucru</span><b>${fmtInt(ag.volWork)} kg</b>${agPrev ? delta(ag.volWork, agPrev.volWork) : ''}</div>
@@ -865,13 +869,14 @@ if (typeof document !== 'undefined') {
     },
     timerAdd: () => { if (timer.end) { timer.end = Math.max(Date.now(), timer.end) + 30000; timer.total += 30; timer.fired = false; tickTimer(); } },
     timerStop: () => stopTimer(),
+    showHidden: el => { const sess = getSession(false); if (sess && sess.hidden) { delete sess.hidden[el.dataset.slot]; save(); } if (ui.extra) ui.extra[el.dataset.slot] = 0; rerender(); },
     resetSchemes: () => { S.schemes = JSON.parse(JSON.stringify(DEFAULT_SCHEMES)); save(); toast('Scheme resetate ✓'); rerender(); },
     undo: () => { const f = ui.undo; ui.undo = null; $('#toast').hidden = true; if (f) f(); },
     startSession: () => { const s = getSession(true); s.startedAt = Date.now(); s.endedAt = null; s.warmupEnd = null; save(); rerender(); tickClock(); },
     warmupDone: () => { const s = getSession(false); if (s) { s.warmupEnd = Date.now(); save(); rerender(); } },
     endSession: () => { const s = getSession(false); if (s) { s.endedAt = Date.now(); save(); stopTimer(); rerender(); tickClock(); } },
     resumeSession: () => { const s = getSession(false); if (s) { s.endedAt = null; s.autoEnded = false; save(); rerender(); tickClock(); } },
-    resetSession: () => { const s = getSession(false); if (s && confirm('Resetez cronometrul ședinței?')) { s.startedAt = s.endedAt = s.warmupEnd = null; s.autoEnded = false; save(); rerender(); tickClock(); } },
+    resetSession: () => { const s = getSession(false); if (s && confirm('Resetez cronometrul ședinței?')) { s.startedAt = s.endedAt = s.warmupEnd = null; s.autoEnded = false; if (!Object.keys(s.entries || {}).length) { s.hidden = {}; ui.extra = {}; } save(); rerender(); tickClock(); } },
     clock: () => { const r = runningSession(); if (r) { ui.date = r.date; ui.dayKey = r.dayKey; ui.tab = 'azi'; render(); } },
     reload: () => location.reload(),
   };
