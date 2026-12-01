@@ -2,7 +2,7 @@
 /* GYM app – jurnal de antrenament offline (PWA)
    Datele stau pe telefon (localStorage) si se copiaza in Google Sheets la sincronizare. */
 
-const APP_VERSION = '1.3.2';
+const APP_VERSION = '1.3.3';
 const LS_KEY = 'gymapp.v1';
 
 /* ---------------- Faze si scheme ---------------- */
@@ -270,9 +270,10 @@ function buildTables() {
   for (const s of sortedSessions()) for (const c of s.cardio || []) cardio.push([s.date, dayByKey(s.dayKey)?.name || '', actById(c.act)?.name || c.act, c.minutes ?? '', c.hrAvg ?? '', c.hrMax ?? '', c.note || '']);
   const greutate = [['Data', 'Greutate (kg)']].concat([...S.bodyweight].sort((a, b) => a.date.localeCompare(b.date)).map(b => [b.date, b.kg]));
   const hm = t => t ? new Date(t).toTimeString().slice(0, 5) : '';
-  const sedinte = [['Data', 'Ziua', 'Start', 'Final', 'Durata (min)', 'Incalzire generala (min)', 'Notite']].concat(sortedSessions().map(s => {
-    const d = sessionDuration(s), w = s.startedAt && s.warmupEnd ? Math.round((s.warmupEnd - s.startedAt) / 60000) : '';
-    return [s.date, dayByKey(s.dayKey)?.name || '', hm(s.startedAt), hm(s.endedAt), d != null ? Math.round(d / 60000) : '', w, s.note || ''];
+  const hasContent = s => s.startedAt || s.note || (s.cardio || []).length || Object.values(s.entries || {}).some(e => (e.sets || []).length);
+  const sedinte = [['Data', 'Ziua', 'Start', 'Final', 'Durata (min)', 'Incalzire generala (min)', 'Notite']].concat(sortedSessions().filter(hasContent).map(s => {
+    const d = s.endedAt ? sessionDuration(s) : null, w = s.startedAt && s.warmupEnd ? Math.round((s.warmupEnd - s.startedAt) / 60000) : '';
+    return [s.date, dayByKey(s.dayKey)?.name || '', hm(s.startedAt), s.startedAt && !s.endedAt ? 'in curs' : hm(s.endedAt), d != null ? Math.round(d / 60000) : '', w, s.note || ''];
   }));
   return { App_Serii: serii, App_Cardio: cardio, App_Greutate: greutate, App_Sedinte: sedinte };
 }
@@ -479,7 +480,7 @@ if (typeof document !== 'undefined') {
     }
     const kgV = set ? set.kg : tKg ?? '';
     const repV = set ? set.reps : reps ?? '';
-    const rirV = set ? set.rir : null;
+    const rirV = set ? set.rir : (presc.rir != null ? Math.min(5, presc.rir) : null);
     const rirOpts = ['', 0, 1, 2, 3, 4, 5].map(v => `<option value="${v}" ${v !== '' && rirV === v ? 'selected' : ''}>${v === '' ? 'RIR' : v === 5 ? '5+' : v}</option>`).join('');
     return `<div class="setrow todo ${kind}" data-row="${slot.id}:${i}" data-swipe="${slot.id}:${i}">
       <span class="sn">${i + 1}</span><span class="kind">${KIND_LABEL[kind] || ''}</span>
