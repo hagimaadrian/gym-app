@@ -2,7 +2,7 @@
 /* GYM app – jurnal de antrenament offline (PWA)
    Datele stau pe telefon (localStorage) si se copiaza in Google Sheets la sincronizare. */
 
-const APP_VERSION = '1.5.0';
+const APP_VERSION = '1.6.0';
 const LS_KEY = 'gymapp.v1';
 
 /* ---------------- Faze si scheme ---------------- */
@@ -255,6 +255,14 @@ function e1rmSeries(exId) {
   }
   return Object.entries(by).sort().map(([date, y]) => ({ date, y }));
 }
+// Greutatea corporala la o data: ultima cantarire de dinainte (sau prima de dupa, daca nu exista)
+function bwAt(date) {
+  const b = [...S.bodyweight].sort((a, c) => a.date.localeCompare(c.date));
+  if (!b.length) return null;
+  const before = b.filter(x => x.date <= date);
+  return before.length ? before[before.length - 1].kg : b[0].kg;
+}
+const fmtRatio = r => r == null ? '—' : (Math.round(r * 100) / 100).toLocaleString('ro-RO', { minimumFractionDigits: 2 }) + '×';
 const latestBw = () => { const b = [...S.bodyweight].sort((a, c) => a.date.localeCompare(c.date)); return b.length ? b[b.length - 1] : null; };
 function goalTarget(g) { if (g.type === 'kg') return g.value; const bw = latestBw(); return bw ? g.value * bw.kg : null; }
 
@@ -291,7 +299,7 @@ function buildTables() {
 
 /* ---------------- Exporturi pentru teste (Node) ---------------- */
 if (typeof module !== 'undefined') {
-  module.exports = { gapInfo, schemeFor, sessionDuration, e1rmOf, pctFor, weekInfo, prescribe, targetKg, current1RM, judge, aggregate, allSets, buildTables, regressionPerDay, mondayOf, addDays,
+  module.exports = { bwAt, gapInfo, schemeFor, sessionDuration, e1rmOf, pctFor, weekInfo, prescribe, targetKg, current1RM, judge, aggregate, allSets, buildTables, regressionPerDay, mondayOf, addDays,
     setState: s => { S = s; }, defaultState, PHASES };
 }
 
@@ -558,7 +566,7 @@ if (typeof document !== 'undefined') {
     const goal = S.goals.find(g => g.exId === exId);
     const gT = goal ? goalTarget(goal) : null;
     return `<div class="card slot">
-      <div class="slot-head"><h3>${esc(slot.name)}</h3><span class="muted small">${one ? `1RM ${one.source === 'start' ? 'de pornire' : 'estimat'}: <b>${fmtKg(one.value)} kg</b>${one.reduced ? ` <span class="warnc">(−${one.reduced}% după pauză)</span>` : ''}` : 'fără 1RM — alege o greutate de probă'}</span></div>
+      <div class="slot-head"><h3>${esc(slot.name)}</h3><span class="muted small">${one ? `1RM ${one.source === 'start' ? 'de pornire' : 'estimat'}: <b>${fmtKg(one.value)} kg</b>${one.reduced ? ` <span class="warnc">(−${one.reduced}% după pauză)</span>` : ''}${bwAt(ui.date) ? ` · <b>${fmtRatio(one.value / bwAt(ui.date))}</b> greutatea ta` : ''}` : 'fără 1RM — alege o greutate de probă'}</span></div>
       ${chips}
       ${goal && gT && one ? `<div class="goalbar small"><span style="width:${Math.min(100, one.value / gT * 100)}%"></span><em>${fmtKg(one.value)} / ${fmtKg(gT)} kg obiectiv</em></div>` : ''}
       ${warmupHint(exId, one && one.value, info)}
@@ -661,6 +669,11 @@ if (typeof document !== 'undefined') {
     const prVol = volPts.reduce((b, p) => !b || p.y > b.y ? p : b, null);
     let h = `<div class="card"><select data-change="progEx">${S.exercises.map(e => `<option value="${e.id}" ${e.id === exId ? 'selected' : ''}>${esc(e.name)}${exWith.includes(e) ? '' : ' (fără date)'}</option>`).join('')}</select></div>`;
     h += `<div class="card"><h3>1RM estimat</h3>${lineChart(series, { goal: goal ? goalTarget(goal) : null })}</div>`;
+    if (S.bodyweight.length) {
+      const ratio = series.map(p => ({ date: p.date, y: p.y / bwAt(p.date) }));
+      const gl = goal && goal.type === 'bw' ? goal.value : null;
+      h += `<div class="card"><h3>1RM ÷ greutatea corporală</h3>${ratio.length ? `<div class="small">Acum: <b>${fmtRatio(ratio[ratio.length - 1].y)}</b></div>` : ''}${lineChart(ratio.map(p => ({ date: p.date, y: Math.round(p.y * 100) / 100 })), { color: '#f59e0b', goal: gl, h: 120 })}</div>`;
+    } else h += `<div class="card small muted">Notează-ți greutatea în Obiective ca să vezi și 1RM raportat la greutatea corporală.</div>`;
     h += `<div class="card"><h3>Volum pe sesiune (kg × rep)</h3>${lineChart(volPts, { color: '#22c55e' })}</div>`;
     h += `<div class="card"><h3>Recorduri</h3><div class="sum">
       <div><span>1RM estimat</span><b>${prE ? fmtKg(prE.v) + ' kg' : '—'}</b><small>${prE ? fmtDate(prE.d) : ''}</small></div>
@@ -718,6 +731,7 @@ if (typeof document !== 'undefined') {
       h += `<div class="card"><div class="slot-head"><h3>${esc(ex.name)}</h3><button class="icon" data-action="delGoal" data-id="${g.id}" aria-label="Șterge">🗑</button></div>
         <div class="muted small">Obiectiv: ${g.type === 'kg' ? `${fmtKg(g.value)} kg` : `${g.value} × greutatea corporală${target ? ` = ${fmtKg(target)} kg` : ' (introdu greutatea mai jos)'}`}</div>
         ${one && target ? `<div class="goalbar big"><span style="width:${Math.min(100, one.value / target * 100)}%"></span><em>${fmtKg(one.value)} / ${fmtKg(target)} kg · ${Math.round(one.value / target * 100)}%</em></div>` : ''}
+        ${one && latestBw() ? `<div class="small">1RM ÷ greutate: <b>${fmtRatio(one.value / latestBw().kg)}</b>${g.type === 'bw' ? ` din ${fmtRatio(g.value)}` : ''}</div>` : ''}
         <div class="small">${eta}</div>${lineChart(e1rmSeries(g.exId), { goal: target, h: 120 })}</div>`;
     }
     h += `<div class="card"><h3>Obiectiv nou</h3><div class="inputs grid3">
