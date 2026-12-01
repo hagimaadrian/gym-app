@@ -2,7 +2,7 @@
 /* GYM app – jurnal de antrenament offline (PWA)
    Datele stau pe telefon (localStorage) si se copiaza in Google Sheets la sincronizare. */
 
-const APP_VERSION = '1.8.0';
+const APP_VERSION = '1.9.0';
 const LS_KEY = 'gymapp.v1';
 
 /* ---------------- Faze si scheme ---------------- */
@@ -792,11 +792,24 @@ if (typeof document !== 'undefined') {
   }
 
   /* ---- render ---- */
+  // Greutatea in bara de sus, cu tendinta fata de acum ~o saptamana
+  function renderBwTop() {
+    const el = $('#bwtop'), bw = [...S.bodyweight].sort((a, b) => a.date.localeCompare(b.date));
+    if (!bw.length) { el.hidden = true; return; }
+    const last = bw[bw.length - 1];
+    const ref = bw.filter(b => b.date <= addDays(last.date, -6)).pop();
+    const d = ref ? last.kg - ref.kg : null;
+    const arrow = d == null || Math.abs(d) < 0.15 ? '' : d > 0 ? ` <span class="up">▲${fmtKg(Math.abs(d))}</span>` : ` <span class="down">▼${fmtKg(Math.abs(d))}</span>`;
+    el.innerHTML = `⚖️ ${fmtKg(last.kg)} kg${arrow}`;
+    el.title = `Ultima cântărire: ${fmtDate(last.date)}${ref ? ` · față de ${fmtDate(ref.date)}` : ''}`;
+    el.hidden = false;
+  }
   function render() {
     const views = { azi: renderAzi, progres: renderProgres, obiective: renderObiective, setari: renderSetari };
     const y = window.scrollY;
     $('#view').innerHTML = views[ui.tab]();
     $$('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === ui.tab));
+    renderBwTop();
     window.scrollTo(0, ui.keepScroll ? y : 0); ui.keepScroll = false;
   }
   const rerender = () => { ui.keepScroll = true; render(); };
@@ -831,7 +844,7 @@ if (typeof document !== 'undefined') {
         if (cur && cur.kg === w.kg) continue;
         S.bodyweight = S.bodyweight.filter(b => b.date !== w.date).concat({ date: w.date, kg: w.kg, health: true }); added++;
       }
-      if (added) { save(false); if (ui.tab !== 'azi') rerender(); }
+      if (added) { save(false); renderBwTop(); if (ui.tab !== 'azi') rerender(); }
     } catch (e) { /* fara internet sau script vechi */ }
   }
   let lastPull = 0;
