@@ -2,16 +2,18 @@
 /* GYM app – jurnal de antrenament offline (PWA)
    Datele stau pe telefon (localStorage) si se copiaza in Google Sheets la sincronizare. */
 
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.3.0';
 const LS_KEY = 'gymapp.v1';
 
 /* ---------------- Faze si scheme ---------------- */
 const PHASES = {
-  incalzire: { label: 'Încălzire', sheet: 'Incalzire', color: '#60a5fa', scheme: [11, 8, 7, 7, 6, 6, 6] },
-  pro:       { label: 'Încărcare progresivă', sheet: 'Incarcare pro', color: '#22c55e', scheme: [15, 12, 10, 10, 8, 8, 8] },
-  max:       { label: 'Încărcare MAX', sheet: 'Incarcare MAX', color: '#f97316', scheme: [15, 12, 10, 10, 8, 8, 8] },
-  deload:    { label: 'Deload', sheet: 'Deload', color: '#a78bfa', scheme: [6, 5, 4, 4, 3, 3, 3] },
+  incalzire: { label: 'Încălzire', sheet: 'Incalzire', color: '#60a5fa' },
+  pro:       { label: 'Încărcare progresivă', sheet: 'Incarcare pro', color: '#22c55e' },
+  max:       { label: 'Încărcare MAX', sheet: 'Incarcare MAX', color: '#f97316' },
+  deload:    { label: 'Deload', sheet: 'Deload', color: '#a78bfa' },
 };
+// Doar seriile de lucru (incalzirea pe aparat nu se noteaza). Editabile in Setari.
+const DEFAULT_SCHEMES = { incalzire: [7, 7, 6, 6, 6], pro: [10, 10, 8, 8, 8], max: [10, 10, 8, 8, 8], deload: [4, 4, 3, 3, 3] };
 const KIND_LABEL = { warmup: 'Încălz.', work: 'Lucru', amrap: 'MAX', deload: 'Deload' };
 const KIND_SHEET = { warmup: 'incalzire', work: 'lucru', amrap: 'max', deload: 'deload' };
 const DELOAD_PCT = 0.5;
@@ -93,6 +95,7 @@ function defaultState() {
       { id: 'c1', start: '2026-10-19', loadWeeks: 4 },
       { id: 'c2', start: '2026-11-30', loadWeeks: 4 },
     ],
+    schemes: JSON.parse(JSON.stringify(DEFAULT_SCHEMES)),
     sessions: {},
     bodyweight: [],
     goals: [
@@ -108,6 +111,7 @@ const exById = id => S.exercises.find(e => e.id === id);
 const slotById = id => S.slots.find(s => s.id === id);
 const dayByKey = k => S.days.find(d => d.key === k);
 const actById = id => S.activities.find(a => a.id === id);
+const schemeFor = phase => (S.schemes && S.schemes[phase] && S.schemes[phase].length ? S.schemes[phase] : DEFAULT_SCHEMES[phase]);
 
 /* ---------------- Cicluri ---------------- */
 const sortedCycles = () => [...S.cycles].sort((a, b) => a.start.localeCompare(b.start));
@@ -139,7 +143,7 @@ function prescribe(info, idx, reps) {
   if (reps > 10) return { kind: 'warmup', rir: 6, rest: 60 };
   if (p === 'incalzire') return { kind: 'work', rir: 4, rest: 120 };
   if (p === 'max') {
-    if (idx === PHASES.max.scheme.length - 1) return { kind: 'amrap', rir: 0, rest: 180 };
+    if (idx === schemeFor('max').length - 1) return { kind: 'amrap', rir: 0, rest: 180 };
     return { kind: 'work', rir: reps >= 10 ? 2 : 1, rest: reps >= 10 ? 150 : 180 };
   }
   // pro: primele saptamani putin mai usor, ultima saptamana pro la tinta
@@ -275,7 +279,7 @@ function buildTables() {
 
 /* ---------------- Exporturi pentru teste (Node) ---------------- */
 if (typeof module !== 'undefined') {
-  module.exports = { sessionDuration, e1rmOf, pctFor, weekInfo, prescribe, targetKg, current1RM, judge, aggregate, allSets, buildTables, regressionPerDay, mondayOf, addDays,
+  module.exports = { schemeFor, sessionDuration, e1rmOf, pctFor, weekInfo, prescribe, targetKg, current1RM, judge, aggregate, allSets, buildTables, regressionPerDay, mondayOf, addDays,
     setState: s => { S = s; }, defaultState, PHASES };
 }
 
@@ -489,12 +493,20 @@ if (typeof document !== 'undefined') {
       </div></div>`;
   }
 
+  // Reper pentru incalzirea pe aparat (nu se noteaza): ~50% × 10 si ~75% × 5 din prima serie de lucru
+  function warmupHint(exId, oneRM, info) {
+    if (!oneRM || !info || info.phase === 'deload') return '';
+    const ex = exById(exId), sch = schemeFor(info.phase);
+    const w = targetKg(oneRM, prescribe(info, 0, sch[0]), sch[0], ex.step);
+    if (!w) return '';
+    return `<div class="warm small">Încălzire (nu se notează): ${fmtKg(roundTo(w * 0.5, ex.step))} kg × 10 → ${fmtKg(roundTo(w * 0.75, ex.step))} kg × 5</div>`;
+  }
   function renderSlot(slot, sess, info) {
     const entry = sess && sess.entries[slot.id];
     const exId = ui.variant[slot.id] || (entry && entry.exId) || slot.variants[0];
     const ex = exById(exId);
     const one = current1RM(exId, ui.date);
-    const scheme = PHASES[info ? info.phase : 'pro'].scheme;
+    const scheme = schemeFor(info ? info.phase : 'pro');
     const sets = (entry && entry.sets) || [];
     const n = Math.max(scheme.length, sets.length ? Math.max(...sets.map(s => s.idx)) + 1 : 0) + (ui.extra && ui.extra[slot.id] || 0);
     let rows = '';
@@ -519,6 +531,7 @@ if (typeof document !== 'undefined') {
       <div class="slot-head"><h3>${esc(slot.name)}</h3><span class="muted small">${one ? `1RM ${one.source === 'start' ? 'de pornire' : 'estimat'}: <b>${fmtKg(one.value)} kg</b>` : 'fără 1RM — alege o greutate de probă'}</span></div>
       ${chips}
       ${goal && gT && one ? `<div class="goalbar small"><span style="width:${Math.min(100, one.value / gT * 100)}%"></span><em>${fmtKg(one.value)} / ${fmtKg(gT)} kg obiectiv</em></div>` : ''}
+      ${warmupHint(exId, one && one.value, info)}
       <div class="sets">${rows}</div>
       <div class="row between"><button class="link" data-action="addSet" data-slot="${slot.id}">+ serie</button><span class="muted small">← glisează o serie ca s-o ștergi</span></div>
       ${ag.sets ? `<div class="sum">
@@ -694,6 +707,9 @@ if (typeof document !== 'undefined') {
       <label>Săpt. încărcare<select id="c-n">${[2, 3, 4, 5, 6, 7, 8].map(n => `<option ${n === 4 ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
       <button class="btn" data-action="addCycle">Adaugă</button></div>
       <p class="muted small">Un ciclu de N săptămâni = 1 săpt. încălzire + N−1 progresive + 1 MAX + 1 deload.</p></div>`;
+    h += `<div class="card"><h3>Serii de lucru pe fază</h3><p class="muted small">Repetările fiecărei serii, despărțite prin „-”. Se aplică la toate exercițiile. Peste 10 repetări = serie de încălzire.</p>
+      ${Object.keys(PHASES).map(k => `<div class="exrow"><span><span class="pill" style="--c:${PHASES[k].color}">${PHASES[k].label}</span></span><input data-change="scheme" data-phase="${k}" value="${schemeFor(k).join('-')}" inputmode="numeric"></div>`).join('')}
+      <button class="link" data-action="resetSchemes">Revino la 10-10-8-8-8</button></div>`;
     h += `<div class="card"><h3>Exerciții și 1RM de pornire</h3><p class="muted small">1RM de pornire se folosește doar până ai prima sesiune cu acel exercițiu. Valorile pentru bara la piept, squat, deadlift și militar sunt estimate din săptămâna 1 a ciclului din octombrie — corectează-le dacă știi altele.</p>
       ${S.slots.map(sl => `<h4>${esc(sl.name)} <small class="muted">${esc(sl.muscle)}</small></h4>${sl.variants.map(v => { const e = exById(v); return `<div class="exrow"><span>${esc(e.name)}${e.perHand ? ' <small class="muted">(gantere)</small>' : ''}</span><input inputmode="decimal" data-change="start1RM" data-ex="${e.id}" value="${e.start1RM ?? ''}" placeholder="1RM kg"></div>`; }).join('')}`).join('')}
       <h4>Variantă nouă</h4><div class="inputs grid3"><select id="v-slot">${S.slots.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select><input id="v-name" placeholder="Nume (fără diacritice)"><label class="chk"><input id="v-ph" type="checkbox"> gantere</label></div>
@@ -834,6 +850,7 @@ if (typeof document !== 'undefined') {
     },
     timerAdd: () => { if (timer.end) { timer.end = Math.max(Date.now(), timer.end) + 30000; timer.total += 30; timer.fired = false; tickTimer(); } },
     timerStop: () => stopTimer(),
+    resetSchemes: () => { S.schemes = JSON.parse(JSON.stringify(DEFAULT_SCHEMES)); save(); toast('Scheme resetate ✓'); rerender(); },
     undo: () => { const f = ui.undo; ui.undo = null; $('#toast').hidden = true; if (f) f(); },
     startSession: () => { const s = getSession(true); s.startedAt = Date.now(); s.endedAt = null; s.warmupEnd = null; save(); rerender(); tickClock(); },
     warmupDone: () => { const s = getSession(false); if (s) { s.warmupEnd = Date.now(); save(); rerender(); } },
@@ -848,6 +865,11 @@ if (typeof document !== 'undefined') {
     note: el => { const s = getSession(true); s.note = el.value; s.updatedAt = Date.now(); save(); },
     addCardio: el => { ui.extraAct = el.value; rerender(); },
     progEx: el => { ui.progEx = el.value; rerender(); },
+    scheme: el => {
+      const arr = el.value.split(/[^0-9]+/).map(Number).filter(n => n > 0 && n <= 50);
+      if (!arr.length) { toast('Schemă invalidă'); el.value = schemeFor(el.dataset.phase).join('-'); return; }
+      S.schemes = S.schemes || {}; S.schemes[el.dataset.phase] = arr; save(); toast('Schemă salvată ✓'); rerender();
+    },
     start1RM: el => { const e = exById(el.dataset.ex); e.start1RM = num(el.value); save(); },
     import: el => {
       const f = el.files[0]; if (!f) return;
