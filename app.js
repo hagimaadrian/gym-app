@@ -2,7 +2,7 @@
 /* GYM app – jurnal de antrenament offline (PWA)
    Datele stau pe telefon (localStorage) si se copiaza in Google Sheets la sincronizare. */
 
-const APP_VERSION = '1.1.2';
+const APP_VERSION = '1.2.0';
 const LS_KEY = 'gymapp.v1';
 
 /* ---------------- Faze si scheme ---------------- */
@@ -301,10 +301,56 @@ if (typeof document !== 'undefined') {
   }
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 
-  function toast(msg) {
-    const t = $('#toast'); t.textContent = msg; t.hidden = false;
-    clearTimeout(toast._t); toast._t = setTimeout(() => { t.hidden = true; }, 3500);
+  function toast(msg, actLabel, fn) {
+    const t = $('#toast');
+    t.innerHTML = esc(msg) + (actLabel ? ` <button class="toastbtn" data-action="undo">${esc(actLabel)}</button>` : '');
+    ui.undo = fn || null; t.hidden = false;
+    clearTimeout(toast._t); toast._t = setTimeout(() => { t.hidden = true; ui.undo = null; }, actLabel ? 6000 : 3500);
   }
+
+  /* ---- stergere serie prin glisare spre stanga ---- */
+  function removeRow(key) {
+    const [slotId, idxS] = key.split(':'); const idx = +idxS;
+    const sess = getSession(true);
+    const en = sess.entries[slotId];
+    const set = en && en.sets.find(x => x.idx === idx);
+    if (set) {
+      en.sets = en.sets.filter(x => x.idx !== idx);
+      const exId = en.exId;
+      if (!en.sets.length) delete sess.entries[slotId];
+      save(); rerender();
+      toast('Serie ștearsă', 'Anulează', () => {
+        const e2 = sess.entries[slotId] = sess.entries[slotId] || { exId, sets: [] };
+        e2.sets = e2.sets.concat(set).sort((a, b) => a.idx - b.idx); save(); rerender();
+      });
+    } else {
+      sess.hidden = sess.hidden || {};
+      (sess.hidden[slotId] = sess.hidden[slotId] || []).push(idx);
+      save(); rerender();
+      toast('Serie scoasă', 'Anulează', () => { sess.hidden[slotId] = sess.hidden[slotId].filter(x => x !== idx); save(); rerender(); });
+    }
+  }
+  let sw = null;
+  document.addEventListener('touchstart', e => {
+    const row = e.target.closest('[data-swipe]'); if (!row) return;
+    const t = e.touches[0]; sw = { row, x: t.clientX, y: t.clientY, dx: 0, lock: null };
+  }, { passive: true });
+  document.addEventListener('touchmove', e => {
+    if (!sw) return;
+    const t = e.touches[0], dx = t.clientX - sw.x, dy = t.clientY - sw.y;
+    if (sw.lock == null) { if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return; sw.lock = Math.abs(dx) > Math.abs(dy) ? 'h' : 'v'; if (sw.lock === 'h') sw.row.style.transition = 'none'; }
+    if (sw.lock !== 'h') return;
+    e.preventDefault();
+    sw.dx = Math.min(0, dx);
+    sw.row.style.transform = `translateX(${sw.dx}px)`;
+    sw.row.classList.toggle('swipe-del', sw.dx < -90);
+  }, { passive: false });
+  document.addEventListener('touchend', () => {
+    if (!sw) return;
+    const { row, dx, lock } = sw; sw = null; row.style.transition = '';
+    if (lock === 'h' && dx < -90) { row.style.transform = 'translateX(-110%)'; setTimeout(() => removeRow(row.dataset.swipe), 150); }
+    else { row.style.transform = ''; row.classList.remove('swipe-del'); }
+  });
 
   /* ---- cronometru ---- */
   const timer = { end: null, total: 0, label: '', fired: false, int: null, lock: null };
@@ -423,7 +469,7 @@ if (typeof document !== 'undefined') {
     const kind = presc.kind;
     if (set && !editing) {
       const hit = set.tReps ? (set.reps >= set.tReps ? 'hit' : 'miss') : '';
-      return `<div class="setrow done ${kind}"><span class="sn">${i + 1}</span><span class="kind">${KIND_LABEL[set.kind] || ''}</span>
+      return `<div class="setrow done ${kind}" data-swipe="${slot.id}:${i}"><span class="sn">${i + 1}</span><span class="kind">${KIND_LABEL[set.kind] || ''}</span>
         <span class="val ${hit}"><b>${fmtKg(set.kg)}</b> kg × <b>${set.reps}</b>${set.rir != null ? ` <small>RIR ${set.rir}</small>` : ''}</span>
         <button class="icon" data-action="editSet" data-slot="${slot.id}" data-idx="${i}" aria-label="Modifică">✎</button></div>`;
     }
@@ -431,7 +477,7 @@ if (typeof document !== 'undefined') {
     const repV = set ? set.reps : reps ?? '';
     const rirV = set ? set.rir : null;
     const rirOpts = ['', 0, 1, 2, 3, 4, 5].map(v => `<option value="${v}" ${v !== '' && rirV === v ? 'selected' : ''}>${v === '' ? 'RIR' : v === 5 ? '5+' : v}</option>`).join('');
-    return `<div class="setrow todo ${kind}" data-row="${slot.id}:${i}">
+    return `<div class="setrow todo ${kind}" data-row="${slot.id}:${i}" data-swipe="${slot.id}:${i}">
       <span class="sn">${i + 1}</span><span class="kind">${KIND_LABEL[kind] || ''}</span>
       <div class="tgt small muted">${tgt}</div>
       <div class="inputs">
@@ -455,6 +501,7 @@ if (typeof document !== 'undefined') {
     for (let i = 0; i < n; i++) {
       const reps = scheme[i] || null;
       const set = sets.find(s => s.idx === i);
+      if (!set && sess && sess.hidden && (sess.hidden[slot.id] || []).includes(i)) continue;
       const presc = reps ? prescribe(info, i, reps) : (set ? { kind: set.kind, rir: set.tRir, rest: set.tRest || 120 } : { kind: 'work', rir: null, rest: 120 });
       rows += renderSetRow(slot, exId, i, reps, presc, set, one && one.value, ui.editing === `${slot.id}:${i}`);
     }
@@ -473,7 +520,7 @@ if (typeof document !== 'undefined') {
       ${chips}
       ${goal && gT && one ? `<div class="goalbar small"><span style="width:${Math.min(100, one.value / gT * 100)}%"></span><em>${fmtKg(one.value)} / ${fmtKg(gT)} kg obiectiv</em></div>` : ''}
       <div class="sets">${rows}</div>
-      <button class="link" data-action="addSet" data-slot="${slot.id}">+ serie</button>
+      <div class="row between"><button class="link" data-action="addSet" data-slot="${slot.id}">+ serie</button><span class="muted small">← glisează o serie ca s-o ștergi</span></div>
       ${ag.sets ? `<div class="sum">
         <div><span>Volum total</span><b>${fmtInt(ag.vol)} kg</b>${agPrev ? delta(ag.vol, agPrev.vol) : ''}</div>
         <div><span>Volum lucru</span><b>${fmtInt(ag.volWork)} kg</b>${agPrev ? delta(ag.volWork, agPrev.volWork) : ''}</div>
@@ -787,6 +834,7 @@ if (typeof document !== 'undefined') {
     },
     timerAdd: () => { if (timer.end) { timer.end = Math.max(Date.now(), timer.end) + 30000; timer.total += 30; timer.fired = false; tickTimer(); } },
     timerStop: () => stopTimer(),
+    undo: () => { const f = ui.undo; ui.undo = null; $('#toast').hidden = true; if (f) f(); },
     startSession: () => { const s = getSession(true); s.startedAt = Date.now(); s.endedAt = null; s.warmupEnd = null; save(); rerender(); tickClock(); },
     warmupDone: () => { const s = getSession(false); if (s) { s.warmupEnd = Date.now(); save(); rerender(); } },
     endSession: () => { const s = getSession(false); if (s) { s.endedAt = Date.now(); save(); stopTimer(); rerender(); tickClock(); } },
